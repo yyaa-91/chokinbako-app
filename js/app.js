@@ -32,6 +32,20 @@
     const elReceiptProgressPct = document.getElementById('receipt-progress-pct');
     const elReceiptProgressBar = document.getElementById('receipt-progress-bar');
     const elReceiptBanner = document.getElementById('receipt-result-banner');
+    const elReceiptEngineBadge = document.getElementById('receipt-engine-badge');
+    const elBtnToggleInlineAi = document.getElementById('btn-toggle-inline-ai');
+    const elInlineAiSetup = document.getElementById('inline-ai-setup');
+    const elInlineApiKeyInput = document.getElementById('inline-api-key-input');
+    const elBtnInlineSaveKey = document.getElementById('btn-inline-save-key');
+    const elReceiptSuggestions = document.getElementById('receipt-suggestions');
+    const elAmountChipsWrap = document.getElementById('receipt-amount-chips-wrap');
+    const elAmountChips = document.getElementById('receipt-amount-chips');
+    const elTitleChipsWrap = document.getElementById('receipt-title-chips-wrap');
+    const elTitleChips = document.getElementById('receipt-title-chips');
+    const elRawDetails = document.getElementById('receipt-raw-details');
+    const elRawText = document.getElementById('receipt-raw-text');
+
+    let lastSelectedReceiptFile = null;
 
     const elExpenseForm = document.getElementById('expense-form');
     const elExpenseId = document.getElementById('expense-id');
@@ -129,7 +143,21 @@
       elReceiptPanel.classList.toggle('hidden', mode !== 'receipt');
     }
 
+    function updateReceiptModeBadge() {
+      const hasKey = Boolean((S.getSettings().geminiApiKey || '').trim());
+      if (hasKey) {
+        elReceiptEngineBadge.textContent = '✨ AI高精度モード（Gemini）';
+        elReceiptEngineBadge.classList.add('ai-on');
+        elBtnToggleInlineAi.textContent = '⚙️ キー変更';
+      } else {
+        elReceiptEngineBadge.textContent = '📖 標準OCRモード（無料）';
+        elReceiptEngineBadge.classList.remove('ai-on');
+        elBtnToggleInlineAi.textContent = '✨ AI高精度にする';
+      }
+    }
+
     function resetReceiptUi() {
+      lastSelectedReceiptFile = null;
       elReceiptInput.value = '';
       elReceiptPreview.src = '';
       elReceiptPreview.classList.add('hidden');
@@ -138,6 +166,16 @@
       elReceiptBanner.classList.add('hidden');
       elReceiptBanner.className = 'receipt-result-banner hidden';
       elReceiptBanner.textContent = '';
+      elInlineAiSetup.classList.add('hidden');
+      elReceiptSuggestions.classList.add('hidden');
+      elAmountChipsWrap.classList.add('hidden');
+      elTitleChipsWrap.classList.add('hidden');
+      elRawDetails.classList.add('hidden');
+      elRawDetails.open = false;
+      elAmountChips.innerHTML = '';
+      elTitleChips.innerHTML = '';
+      elRawText.textContent = '';
+      updateReceiptModeBadge();
     }
 
     function openExpenseModal({ dateKey, mode = 'manual', editItem = null } = {}) {
@@ -194,19 +232,69 @@
       if (e.target === elExpenseBackdrop) closeExpenseModal();
     });
 
-    // Receipt image selected -> auto analyze and populate form
-    elReceiptInput.addEventListener('change', async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
+    function renderReceiptSuggestions(result) {
+      let hasAny = false;
 
-      // Show preview immediately
-      const previewUrl = URL.createObjectURL(file);
-      elReceiptPreview.src = previewUrl;
-      elReceiptPreview.classList.remove('hidden');
-      elReceiptPlaceholder.classList.add('hidden');
+      // Amount candidate chips
+      elAmountChips.innerHTML = '';
+      const amtCands = Array.isArray(result.amountCandidates) ? result.amountCandidates : [];
+      if (amtCands.length > 1) {
+        hasAny = true;
+        elAmountChipsWrap.classList.remove('hidden');
+        amtCands.forEach((cand) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'suggest-chip' + (cand.val === result.amount ? ' picked' : '');
+          btn.textContent = `${S.formatYen(cand.val)}${cand.tag ? ` (${cand.tag})` : ''}`;
+          btn.addEventListener('click', () => {
+            elExpenseAmount.value = String(cand.val);
+            elAmountChips.querySelectorAll('.suggest-chip').forEach((c) => c.classList.remove('picked'));
+            btn.classList.add('picked');
+          });
+          elAmountChips.appendChild(btn);
+        });
+      } else {
+        elAmountChipsWrap.classList.add('hidden');
+      }
 
+      // Title candidate chips
+      elTitleChips.innerHTML = '';
+      const titleCands = Array.isArray(result.titleCandidates) ? result.titleCandidates : [];
+      if (titleCands.length > 1) {
+        hasAny = true;
+        elTitleChipsWrap.classList.remove('hidden');
+        titleCands.forEach((t) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'suggest-chip' + (t === result.title ? ' picked' : '');
+          btn.textContent = t;
+          btn.addEventListener('click', () => {
+            elExpenseTitle.value = t;
+            elTitleChips.querySelectorAll('.suggest-chip').forEach((c) => c.classList.remove('picked'));
+            btn.classList.add('picked');
+          });
+          elTitleChips.appendChild(btn);
+        });
+      } else {
+        elTitleChipsWrap.classList.add('hidden');
+      }
+
+      // Raw OCR text viewer
+      if (result.rawText) {
+        hasAny = true;
+        elRawText.textContent = result.rawText;
+        elRawDetails.classList.remove('hidden');
+      } else {
+        elRawDetails.classList.add('hidden');
+      }
+
+      elReceiptSuggestions.classList.toggle('hidden', !hasAny);
+    }
+
+    async function runReceiptAnalysis(file) {
       elReceiptProgressBox.classList.remove('hidden');
       elReceiptBanner.classList.add('hidden');
+      elReceiptSuggestions.classList.add('hidden');
 
       try {
         const settings = S.getSettings();
@@ -240,14 +328,15 @@
 
         elReceiptProgressBox.classList.add('hidden');
         elReceiptBanner.classList.remove('hidden');
+        renderReceiptSuggestions(result);
 
         if (result.amount) {
-          const engineText = result.engine === 'gemini' ? 'AI' : '自動読取';
+          const engineText = result.engine === 'gemini' ? '✨ AI高精度読取' : '📖 標準OCR';
           elReceiptBanner.className = 'receipt-result-banner success';
-          elReceiptBanner.textContent = `✨ ${engineText}で自動反映しました！（${foundFields.join(' / ')}）内容を確認して「貯金箱にきろく！」を押してね。`;
+          elReceiptBanner.textContent = `${engineText}で反映しました！（${foundFields.join(' / ')}）違っていたら下の候補や入力欄で直せるよ。`;
         } else {
           elReceiptBanner.className = 'receipt-result-banner warn';
-          elReceiptBanner.textContent = '👀 一部の文字が読み取れませんでした。金額や内容を少し整えて保存してね！';
+          elReceiptBanner.textContent = '👀 金額がうまく読み取れませんでした。「✨ AI高精度にする」か、明るい場所で撮り直して試してみてね！';
         }
       } catch (err) {
         console.error(err);
@@ -256,6 +345,44 @@
         elReceiptBanner.classList.remove('hidden');
         elReceiptBanner.textContent = `⚠️ レシートを読み取れませんでした（${err.message || 'エラー'}）。手入力で修正して保存できます。`;
       }
+    }
+
+    elBtnToggleInlineAi.addEventListener('click', () => {
+      const opening = elInlineAiSetup.classList.contains('hidden');
+      elInlineAiSetup.classList.toggle('hidden', !opening);
+      if (opening) {
+        elInlineApiKeyInput.value = S.getSettings().geminiApiKey || '';
+        elInlineApiKeyInput.focus();
+      }
+    });
+
+    elBtnInlineSaveKey.addEventListener('click', () => {
+      const val = elInlineApiKeyInput.value.trim();
+      S.saveSettings({ geminiApiKey: val });
+      updateReceiptModeBadge();
+      renderSettingsView();
+      elInlineAiSetup.classList.add('hidden');
+      if (val && lastSelectedReceiptFile) {
+        showToast('✨ AIキーを保存しました！このまま再読取します');
+        runReceiptAnalysis(lastSelectedReceiptFile);
+      } else {
+        showToast(val ? '✨ AI高精度モードをオンにしました！' : '🔄 標準OCRモードに戻しました');
+      }
+    });
+
+    // Receipt image selected -> auto analyze and populate form
+    elReceiptInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      lastSelectedReceiptFile = file;
+
+      // Show preview immediately
+      const previewUrl = URL.createObjectURL(file);
+      elReceiptPreview.src = previewUrl;
+      elReceiptPreview.classList.remove('hidden');
+      elReceiptPlaceholder.classList.add('hidden');
+
+      await runReceiptAnalysis(file);
     });
 
     // Save Expense

@@ -222,12 +222,20 @@
 
         <!-- Receipt AI Option -->
         <div class="card settings-card">
-          <div class="settings-card-title">✨ レシート読み取り設定</div>
+          <div class="settings-card-title">✨ レシート読み取り設定（AI高精度モード）</div>
           <p class="settings-desc">
-            標準でもブラウザ内OCRで自動読み取りできます。さらに精度を上げたい場合、Gemini APIキー（無料枠あり）を設定するとAIがレシート内容をより正確に読み取ります（キーはこの端末内のみに保存されます）。
+            標準のOCRでも使えますが、<strong>Gemini APIキー（無料枠あり）</strong>を設定すると、しわや影があるスマホ撮影のレシートでも商品名・金額・日付・カテゴリーを圧倒的に正確に読み取れます（キーはこの端末内のみに保存）。
           </p>
+          <div class="ai-guide-steps">
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="ai-studio-link">🔑 Google AI Studio で無料キーを取得する ↗</a>
+            <ol class="ai-step-list">
+              <li>上のリンクを開いてGoogleアカウントでログイン</li>
+              <li>「APIキーを作成」を押して英数字のキーをコピー</li>
+              <li>下の欄に貼り付けて「保存」を押せば完了！</li>
+            </ol>
+          </div>
           <div class="api-key-row">
-            <input id="gemini-api-key-input" type="password" class="cute-input" placeholder="Gemini APIキー（任意）" autocomplete="off" />
+            <input id="gemini-api-key-input" type="password" class="cute-input" placeholder="AIza... から始まるキーを貼り付け" autocomplete="off" />
             <button id="btn-save-api-key" type="button" class="secondary-btn">保存</button>
           </div>
           <div id="api-key-status" class="field-hint"></div>
@@ -315,12 +323,28 @@
 
       <!-- Receipt Upload Area (shown in receipt mode) -->
       <div id="receipt-panel" class="receipt-panel hidden">
+        <div class="receipt-mode-bar">
+          <span id="receipt-engine-badge" class="engine-badge">📖 標準OCRモード</span>
+          <button id="btn-toggle-inline-ai" type="button" class="engine-upgrade-btn">✨ AI高精度にする</button>
+        </div>
+
+        <!-- Inline Quick AI Setup -->
+        <div id="inline-ai-setup" class="inline-ai-setup hidden">
+          <div class="inline-ai-title">✨ AI高精度モード（無料枠・約1分で設定）</div>
+          <p class="inline-ai-desc">スマホ撮影のしわ・暗いレシートでも商品名や合計金額をかなり正確に読み取れます！</p>
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="ai-studio-link">🔑 Google AI Studio で無料キーを取得 ↗</a>
+          <div class="api-key-row" style="margin-top:8px;">
+            <input id="inline-api-key-input" type="password" class="cute-input" placeholder="AIza... を貼り付け" autocomplete="off" />
+            <button id="btn-inline-save-key" type="button" class="secondary-btn">保存</button>
+          </div>
+        </div>
+
         <label class="receipt-dropzone" for="receipt-file-input">
           <input id="receipt-file-input" type="file" accept="image/*" hidden />
           <div id="receipt-placeholder" class="receipt-placeholder">
             <span class="receipt-camera-icon">🧾📸</span>
             <strong>レシートの写真を選ぶ・撮る</strong>
-            <span class="receipt-sub-note">日付・金額・内容・カテゴリーを自動で読み取るよ！</span>
+            <span class="receipt-sub-note">💡 明るい場所で平らにして文字を大きく写すと精度UP！</span>
           </div>
           <img id="receipt-preview-img" class="receipt-preview-img hidden" alt="選択したレシート" />
         </label>
@@ -336,6 +360,22 @@
         </div>
 
         <div id="receipt-result-banner" class="receipt-result-banner hidden"></div>
+
+        <!-- Candidate Chips & Raw OCR Text -->
+        <div id="receipt-suggestions" class="receipt-suggestions hidden">
+          <div id="receipt-amount-chips-wrap" class="suggest-group hidden">
+            <span class="suggest-label">🪙 金額候補（タップで変更）</span>
+            <div id="receipt-amount-chips" class="suggest-chips"></div>
+          </div>
+          <div id="receipt-title-chips-wrap" class="suggest-group hidden">
+            <span class="suggest-label">🛍️ 内容候補（タップで変更）</span>
+            <div id="receipt-title-chips" class="suggest-chips"></div>
+          </div>
+          <details id="receipt-raw-details" class="raw-ocr-details hidden">
+            <summary>🔍 読み取った文字を確認する</summary>
+            <pre id="receipt-raw-text" class="raw-ocr-pre"></pre>
+          </details>
+        </div>
       </div>
 
       <!-- Expense Form -->
