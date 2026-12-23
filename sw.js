@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chokinbako-v5';
+const CACHE_NAME = 'chokinbako-v6';
 const ASSETS = [
   './',
   './index.html',

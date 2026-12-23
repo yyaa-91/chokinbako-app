@@ -104,7 +104,7 @@
       } else if (tabName === 'settings') {
         renderSettingsView();
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo(0, 0);
     }
 
     document.querySelectorAll('.bottom-nav .nav-item').forEach((btn) => {
@@ -540,6 +540,35 @@
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
+
+    // Hide bottom nav while mobile virtual keyboard / text input is focused so it never floats up
+    const isTextInputEl = (el) => {
+      if (!el) return false;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA') return true;
+      if (tag !== 'INPUT') return false;
+      const t = (el.type || 'text').toLowerCase();
+      return ['text', 'password', 'number', 'search', 'email', 'url', 'tel'].includes(t);
+    };
+
+    let keyboardBlurTimer = null;
+
+    function updateKeyboardState() {
+      const activeIsInput = isTextInputEl(document.activeElement);
+      document.body.classList.toggle('keyboard-open', activeIsInput);
+    }
+
+    document.addEventListener('focusin', (e) => {
+      if (isTextInputEl(e.target)) {
+        clearTimeout(keyboardBlurTimer);
+        document.body.classList.add('keyboard-open');
+      }
+    });
+
+    document.addEventListener('focusout', () => {
+      clearTimeout(keyboardBlurTimer);
+      keyboardBlurTimer = setTimeout(updateKeyboardState, 120);
+    });
 
     // Initial render
     refreshAll();
