@@ -37,6 +37,7 @@
     const elInlineAiSetup = document.getElementById('inline-ai-setup');
     const elInlineApiKeyInput = document.getElementById('inline-api-key-input');
     const elBtnInlineSaveKey = document.getElementById('btn-inline-save-key');
+    const elInlineApiKeyStatus = document.getElementById('inline-api-key-status');
     const elReceiptSuggestions = document.getElementById('receipt-suggestions');
     const elAmountChipsWrap = document.getElementById('receipt-amount-chips-wrap');
     const elAmountChips = document.getElementById('receipt-amount-chips');
@@ -330,13 +331,16 @@
         elReceiptBanner.classList.remove('hidden');
         renderReceiptSuggestions(result);
 
-        if (result.amount) {
+        if (result.aiFallbackReason) {
+          elReceiptBanner.className = 'receipt-result-banner warn';
+          elReceiptBanner.textContent = `⚠️ AI接続エラー（${result.aiFallbackReason}）のため標準OCRで読み取りました。${foundFields.length ? `（${foundFields.join(' / ')}）` : ''}`;
+        } else if (result.amount) {
           const engineText = result.engine === 'gemini' ? '✨ AI高精度読取' : '📖 標準OCR';
           elReceiptBanner.className = 'receipt-result-banner success';
           elReceiptBanner.textContent = `${engineText}で反映しました！（${foundFields.join(' / ')}）違っていたら下の候補や入力欄で直せるよ。`;
         } else {
           elReceiptBanner.className = 'receipt-result-banner warn';
-          elReceiptBanner.textContent = '👀 金額がうまく読み取れませんでした。「✨ AI高精度にする」か、明るい場所で撮り直して試してみてね！';
+          elReceiptBanner.textContent = '👀 「合計」の横の金額がうまく読み取れませんでした。「✨ AI高精度にする」か、明るい場所で撮り直して試してみてね！';
         }
       } catch (err) {
         console.error(err);
@@ -356,17 +360,35 @@
       }
     });
 
-    elBtnInlineSaveKey.addEventListener('click', () => {
+    elBtnInlineSaveKey.addEventListener('click', async () => {
       const val = elInlineApiKeyInput.value.trim();
       S.saveSettings({ geminiApiKey: val });
       updateReceiptModeBadge();
       renderSettingsView();
-      elInlineAiSetup.classList.add('hidden');
-      if (val && lastSelectedReceiptFile) {
-        showToast('✨ AIキーを保存しました！このまま再読取します');
-        runReceiptAnalysis(lastSelectedReceiptFile);
+
+      if (!val) {
+        elInlineApiKeyStatus.textContent = '🔄 標準OCRモードに戻しました';
+        elInlineAiSetup.classList.add('hidden');
+        showToast('🔄 標準OCRモードに戻しました');
+        return;
+      }
+
+      elInlineApiKeyStatus.textContent = '🧪 AI接続をテスト中...';
+      const check = await Receipt.testGeminiApiKey(val);
+      if (check.ok) {
+        elInlineApiKeyStatus.textContent = `✅ ${check.message}`;
+        elApiKeyStatus.textContent = `✅ ${check.message}`;
+        elInlineAiSetup.classList.add('hidden');
+        if (lastSelectedReceiptFile) {
+          showToast('✨ AI接続OK！このまま再読取します');
+          runReceiptAnalysis(lastSelectedReceiptFile);
+        } else {
+          showToast(`✨ ${check.message}`);
+        }
       } else {
-        showToast(val ? '✨ AI高精度モードをオンにしました！' : '🔄 標準OCRモードに戻しました');
+        elInlineApiKeyStatus.textContent = `⚠️ ${check.message}`;
+        elApiKeyStatus.textContent = `⚠️ ${check.message}`;
+        showToast(`⚠️ AI接続テスト失敗: ${check.message}`);
       }
     });
 
@@ -469,11 +491,26 @@
       showToast(`🏷️ 「${emoji} ${name}」を追加しました！`);
     });
 
-    document.getElementById('btn-save-api-key').addEventListener('click', () => {
+    document.getElementById('btn-save-api-key').addEventListener('click', async () => {
       const val = elApiKeyInput.value.trim();
       S.saveSettings({ geminiApiKey: val });
-      renderSettingsView();
-      showToast(val ? '✨ AI読取キーを保存しました！' : '🔄 標準OCRモードに戻しました');
+      updateReceiptModeBadge();
+
+      if (!val) {
+        renderSettingsView();
+        showToast('🔄 標準OCRモードに戻しました');
+        return;
+      }
+
+      elApiKeyStatus.textContent = '🧪 Gemini AIの接続をテスト中...';
+      const check = await Receipt.testGeminiApiKey(val);
+      if (check.ok) {
+        elApiKeyStatus.textContent = `✅ ${check.message}`;
+        showToast(`✨ ${check.message}`);
+      } else {
+        elApiKeyStatus.textContent = `⚠️ ${check.message}`;
+        showToast(`⚠️ 接続エラー: ${check.message}`);
+      }
     });
 
     document.getElementById('btn-load-demo').addEventListener('click', () => {

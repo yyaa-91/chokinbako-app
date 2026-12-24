@@ -36,7 +36,7 @@
   ];
 
   const CATEGORY_KEYWORDS = {
-    food: ['弁当', 'おにぎり', 'パン', 'カフェ', 'コーヒー', 'ラテ', '茶', '水', '牛乳', '肉', '野菜', '果物', '菓子', 'チョコ', 'アイス', 'ラーメン', 'うどん', 'そば', '寿司', '定食', 'ランチ', 'ディナー', '食品', '食料品', '軽減税率', '8%', 'レストラン', 'ベーカリー', 'スイーツ', 'サラダ', 'サンド', 'ドリンク', 'ジュース', 'ビール', '惣菜', 'バナナ', 'たまご', '卵', '豆腐', '納豆', '米', 'パスタ'],
+    food: ['弁当', 'おにぎり', 'パン', 'カフェ', 'コーヒー', 'ラテ', '茶', '水', '牛乳', '肉', '野菜', '果物', '菓子', 'チョコ', 'アイス', 'ラーメン', 'うどん', 'そば', '寿司', '定食', 'ランチ', 'ディナー', '食品', '食料品', '軽減税率', '8%', 'レストラン', 'ベーカリー', 'スイーツ', 'サラダ', 'サンド', 'ドリンク', 'ジュース', 'ビール', '惣菜', 'バナナ', 'たまご', '卵', '豆腐', '納豆', '米', 'パスタ', 'チキン', 'バーガー', 'ドーナツ'],
     play: ['映画', 'チケット', 'カラオケ', 'ゲーム', 'アミューズ', 'ボウリング', 'テーマパーク', '入場', 'ライブ', 'コンサート', 'ガチャ', 'ぬいぐるみ', '遊園地', 'レジャー', 'プリクラ', '観覧', '推し'],
     study: ['書籍', '本', '参考書', '問題集', '辞書', 'ノート', 'ペン', 'シャープ', '消しゴム', 'ファイル', '文具', '教材', '講座', '模試', '検定', '受験', 'コピー', 'ルーズリーフ', '蛍光', '付箋'],
     daily: ['洗剤', 'ティッシュ', 'トイレット', 'シャンプー', 'リンス', '石鹸', '歯ブラシ', '歯みがき', 'マスク', '薬', 'ビタミン', '絆創膏', 'タオル', '日用品', 'ゴミ袋', '電池', '柔軟剤', 'ボディソープ', 'ラップ', 'スポンジ'],
@@ -45,6 +45,7 @@
   };
 
   let cachedWorkerPromise = null;
+  let cachedGeminiModel = null;
 
   function toHalfWidth(str) {
     return String(str || '')
@@ -68,18 +69,16 @@
 
   function repairCommonOcrGlitches(text) {
     let t = toHalfWidth(text);
-    // Common Japanese receipt OCR misreads
     t = t
-      .replace(/合\s*言\s*十|合\s*汁|台\s*計|合\s*計/g, '合計')
-      .replace(/小\s*汁|小\s*計/g, '小計')
-      .replace(/お\s*預\s*り|お\s*預\s*か\s*り/g, 'お預り')
-      .replace(/お\s*釣\s*り|釣\s*銭/g, 'お釣り')
+      .replace(/合\s*言\s*十|合\s*汁|台\s*計|合\s*計|舎\s*計|合\s*許/g, '合計')
+      .replace(/小\s*汁|小\s*計|少\s*計/g, '小計')
+      .replace(/お\s*預\s*り|お\s*預\s*か\s*り|預\s*り/g, 'お預り')
+      .replace(/お\s*釣\s*り|釣\s*銭|お\s*つ\s*り/g, 'お釣り')
+      .replace(/お\s*買\s*上|お\s*買\s*い\s*上\s*げ/g, 'お買上')
       .replace(/現\s*計/g, '現計')
       .replace(/税\s*込/g, '税込')
       .replace(/軽\s*減/g, '軽減')
-      // Currency glyph misreads right before digits (e.g. "半1,280", "羊780", "Y780")
       .replace(/(?:^|[\s(])(?:半|羊|夫|キ|Y|￥|\\)\s*(\d{1,3}(?:[,\.\s]\d{3})+|\d{2,6})/g, ' ¥$1')
-      // Fix thousands separator misread as dot or space: "1.280" or "¥1 280" -> "1,280"
       .replace(/(¥\s*)(\d{1,3})[\.\s](\d{3})(?!\d)/g, '$1$2,$3')
       .replace(/(^|\s)(\d{1,3})\.(\d{3})(?=\s*円|\s|$)/gm, '$1$2,$3');
     return t;
@@ -93,7 +92,6 @@
     const now = new Date();
     const maxYear = now.getFullYear() + 1;
 
-    // 1. YYYY/MM/DD or YYYY年MM月DD日 or YYYY-MM-DD or YYYY.MM.DD
     const fullMatch = normalizedText.match(/(20\d{2})\s*[年\/\-\.]\s*(\d{1,2})\s*[月\/\-\.]\s*(\d{1,2})\s*日?/);
     if (fullMatch) {
       const y = Number(fullMatch[1]);
@@ -104,7 +102,6 @@
       }
     }
 
-    // 2. Reiwa format: R8.12.23 or 令和8年12月23日
     const reiwaMatch = normalizedText.match(/(?:令和|R)\s*(\d{1,2})\s*[年\/\-\.]\s*(\d{1,2})\s*[月\/\-\.]\s*(\d{1,2})/);
     if (reiwaMatch) {
       const y = 2018 + Number(reiwaMatch[1]);
@@ -115,7 +112,6 @@
       }
     }
 
-    // 3. Short year: 26/12/23 or 26年12月23日
     const shortMatch = normalizedText.match(/(?:^|\D)(2\d)\s*[年\/\-\.]\s*(\d{1,2})\s*[月\/\-\.]\s*(\d{1,2})(?:\D|$)/);
     if (shortMatch) {
       const y = 2000 + Number(shortMatch[1]);
@@ -126,7 +122,6 @@
       }
     }
 
-    // 4. Month/Day only with time nearby: "12月23日 14:20" or "12/23(水)"
     const mdMatch = normalizedText.match(/(?:^|\D)(1[0-2]|0?[1-9])\s*[月\/]\s*([12]\d|3[01]|0?[1-9])\s*日?\s*(?:\([月火水木金土日]\)|\d{1,2}:\d{2})/);
     if (mdMatch) {
       const m = Number(mdMatch[1]);
@@ -139,115 +134,225 @@
     return null;
   }
 
-  function parseAmountsInLine(line) {
-    const cleaned = line
+  // Reconstruct physical horizontal rows using Tesseract word bounding boxes!
+  // On receipts, "合計" (left) and "¥1,280" (right) are often split into separate blocks by OCR;
+  // merging tokens on the same vertical row fixes this dramatically.
+  function reconstructLinesFromTesseractData(data) {
+    const words = Array.isArray(data?.words) ? data.words : [];
+    const validWords = words.filter((w) => w && w.text && w.text.trim() && w.bbox);
+    if (validWords.length === 0) {
+      return String(data?.text || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+    }
+
+    // Sort top-to-bottom
+    const sorted = [...validWords].sort((a, b) => {
+      const ay = (a.bbox.y0 + a.bbox.y1) / 2;
+      const by = (b.bbox.y0 + b.bbox.y1) / 2;
+      return ay - by;
+    });
+
+    const rows = [];
+    for (const w of sorted) {
+      const cy = (w.bbox.y0 + w.bbox.y1) / 2;
+      const h = Math.max(10, w.bbox.y1 - w.bbox.y0);
+      let targetRow = null;
+      let bestDist = Infinity;
+
+      for (const row of rows) {
+        const tol = Math.max(h, row.avgH) * 0.62;
+        const dist = Math.abs(cy - row.avgY);
+        if (dist <= tol && dist < bestDist) {
+          bestDist = dist;
+          targetRow = row;
+        }
+      }
+
+      if (targetRow) {
+        targetRow.words.push(w);
+        targetRow.avgY =
+          targetRow.words.reduce((s, item) => s + (item.bbox.y0 + item.bbox.y1) / 2, 0) /
+          targetRow.words.length;
+        targetRow.avgH =
+          targetRow.words.reduce((s, item) => s + Math.max(10, item.bbox.y1 - item.bbox.y0), 0) /
+          targetRow.words.length;
+      } else {
+        rows.push({ avgY: cy, avgH: h, words: [w] });
+      }
+    }
+
+    rows.sort((a, b) => a.avgY - b.avgY);
+
+    return rows.map((row) => {
+      row.words.sort((a, b) => a.bbox.x0 - b.bbox.x0);
+      let line = '';
+      for (let i = 0; i < row.words.length; i++) {
+        const cur = row.words[i];
+        const prev = i > 0 ? row.words[i - 1] : null;
+        if (prev) {
+          const gap = cur.bbox.x0 - prev.bbox.x1;
+          const charW = Math.max(6, (prev.bbox.x1 - prev.bbox.x0) / Math.max(1, prev.text.length));
+          if (gap > charW * 1.4) {
+            line += '   '; // wide column separator (left label -> right price)
+          } else if (gap > charW * 0.35) {
+            line += ' ';
+          }
+        }
+        line += cur.text.trim();
+      }
+      return line.trim();
+    }).filter(Boolean);
+  }
+
+  function parseAmountsInSegment(segment) {
+    const cleaned = segment
       .replace(/20\d{2}[年\/\-\.]\d{1,2}[月\/\-\.]\d{1,2}日?/g, ' ')
       .replace(/\d{1,2}:\d{2}(?::\d{2})?/g, ' ')
       .replace(/0\d{1,4}[-\s]\d{1,4}[-\s]\d{3,4}/g, ' ')
       .replace(/T\d{10,}/gi, ' ')
+      .replace(/\d{7,}/g, ' ') // barcodes / IDs
       .replace(/\d{1,2}\s*%/g, ' ')
-      .replace(/\d+\s*[点個本枚]/g, ' ');
+      .replace(/\d+\s*[点個本枚名杯]/g, ' ');
 
     const results = [];
     const regex = /(?:[¥\\*※]\s*)?(\d{1,3}(?:,\d{3})+|\d{2,6})(?:\s*円)?/g;
     let match;
     while ((match = regex.exec(cleaned)) !== null) {
       const rawNum = match[1].replace(/,/g, '');
+      // Ignore leading-zero codes like 0012 or 0120
+      if (/^0\d+/.test(rawNum)) continue;
       const val = Number(rawNum);
-      if (val >= 10 && val <= 500000) {
+      if (val >= 10 && val <= 300000) {
         const hasCurrencyMark = /[¥\\円*※]/.test(match[0]) || match[1].includes(',');
-        results.push({ val, hasCurrencyMark, index: match.index });
+        results.push({ val, hasCurrencyMark, index: match.index, raw: match[0] });
       }
     }
     return results;
   }
 
-  function extractAmountsAndItems(normalizedText) {
-    const lines = normalizedText
-      .split(/\r?\n/)
-      .map((l) => compactJapaneseSpaces(l).trim())
+  function cleanProductName(rawLeft) {
+    let name = compactJapaneseSpaces(rawLeft)
+      .replace(/^[\*※・\-\s\d\(\)（）軽内外単割●▲■◇◎]+/, '')
+      .replace(/[\*※軽8%10%\d,\-\.\/:円¥\\\(\)（）]+$/g, '')
+      .replace(/[^\u3040-\u30FF\u4E00-\u9FFFa-zA-Z0-9ー・＆&＋+]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // Must contain meaningful Japanese characters (at least 2 kana/kanji) to avoid OCR garbage
+    const jpChars = name.match(/[\u3040-\u30FF\u4E00-\u9FFF]/g) || [];
+    if (jpChars.length < 2) return '';
+    if (name.length > 22) name = name.slice(0, 22);
+    return name;
+  }
+
+  function extractAmountsAndItems(repairedLines) {
+    const lines = repairedLines
+      .map((l) => compactJapaneseSpaces(repairCommonOcrGlitches(l)).trim())
       .filter(Boolean);
 
-    const POSITIVE_STRONG = /(合計|ご合計|お買上|お買い上げ|領収金額|請求|税込合計|total|総計|お支払)/i;
-    const POSITIVE_MED = /(現計|クレジット|paypay|id|quicpay|電子マネー|交通系|suica|pasmo|バーコード|コード決済|小計|税込|支払)/i;
-    const NEGATIVE = /(お預|預り|預かり|お釣|釣銭|つり銭|ポイント|残高|tel|電話|fax|登録番号|no\.|番号|会員|消費税|内税|外税|対象|点数|個数|値引|割引|クーポン|〒)/i;
-    const ITEM_EXCLUDE = /(合計|小計|税込|税抜|内税|外税|消費税|お預|預り|お釣|釣銭|現計|クレジット|paypay|電子マネー|交通系|ポイント|領収|レシート|お買い上げ|お買上|対象|軽減|登録番号|電話|tel|〒|毎度|ありがとう|担当|レジ|値引|割引|点数|個数)/i;
+    // Strict "合計" (Total) keyword matching — we want ONLY the number to the right of these first!
+    const TOTAL_KEYWORD_RE = /(税込合計|お買上合計|買上合計|合計金額|お支払合計|ご合計|合計|お買い上げ|お買上|領収金額|請求金額|総計|TOTAL)/i;
+    const SECONDARY_TOTAL_RE = /(現計|小計|クレジット|paypay|ペイペイ|id|quicpay|電子マネー|交通系|suica|pasmo|コード決済|バーコード決済|お支払)/i;
+    const EXCLUDE_LINE_RE = /(お預|預り|預かり|お釣|釣銭|つり銭|ポイント|残高|tel|電話|fax|登録番号|no\.|番号|会員|消費税|内税|外税|税額|対象|軽減税率|8%対象|10%対象|値引|割引|クーポン|〒|レジ|担当|責任|伝票|取引|承認|端末|カード番号)/i;
+    const ITEM_EXCLUDE_RE = /(合計|小計|税込|税抜|内税|外税|消費税|税額|お預|預り|お釣|釣銭|現計|クレジット|paypay|電子マネー|交通系|ポイント|領収|レシート|お買い上げ|お買上|対象|軽減|登録番号|電話|tel|〒|毎度|ありがとう|担当|レジ|値引|割引|点数|個数|バーコード|店|株式会社|支店|営業|支払|現金|カード|残高)/i;
 
-    const amountCandidates = [];
-    const itemNames = [];
-    const itemPrices = [];
+    const tier1Totals = []; // Directly to the right of "合計"
+    const tier2Totals = []; // Directly to the right of "小計 / 支払 / PayPay"
+    const itemEntries = []; // { name, price }
 
     lines.forEach((line, idx) => {
       const compact = line.replace(/\s+/g, '');
-      const isStrong = POSITIVE_STRONG.test(compact);
-      const isMed = POSITIVE_MED.test(compact);
-      const isNeg = NEGATIVE.test(compact);
+      const isExcluded = EXCLUDE_LINE_RE.test(compact);
 
-      const amounts = parseAmountsInLine(line);
-      amounts.forEach(({ val, hasCurrencyMark }) => {
-        let score = 0;
-        let tag = '';
-        if (isStrong) {
-          score += 65;
-          tag = '合計';
-        } else if (isMed) {
-          score += 32;
-          tag = /小計/.test(compact) ? '小計' : '支払';
+      if (!isExcluded) {
+        // Tier 1: Look strictly to the RIGHT of the "合計" keyword on the same physical row!
+        const totalMatch = line.match(TOTAL_KEYWORD_RE);
+        if (totalMatch) {
+          const rightSide = line.slice(totalMatch.index + totalMatch[0].length);
+          const rightAmounts = parseAmountsInSegment(rightSide);
+          if (rightAmounts.length > 0) {
+            // Pick the rightmost amount on the "合計" row (avoids "合計 3点 ¥780" -> picks 780!)
+            const picked = rightAmounts[rightAmounts.length - 1];
+            tier1Totals.push({
+              val: picked.val,
+              score: 200 + (picked.hasCurrencyMark ? 30 : 0) + (idx > lines.length * 0.35 ? 10 : 0),
+              tag: '合計'
+            });
+          } else if (idx + 1 < lines.length && !EXCLUDE_LINE_RE.test(lines[idx + 1].replace(/\s+/g, ''))) {
+            // Fallback only if the right side was empty and next line has a standalone price
+            const nextAmts = parseAmountsInSegment(lines[idx + 1]);
+            if (nextAmts.length === 1) {
+              tier1Totals.push({
+                val: nextAmts[0].val,
+                score: 170 + (nextAmts[0].hasCurrencyMark ? 20 : 0),
+                tag: '合計'
+              });
+            }
+          }
+        } else {
+          // Tier 2: Secondary payment/subtotal lines (only right side of keyword)
+          const secMatch = line.match(SECONDARY_TOTAL_RE);
+          if (secMatch) {
+            const rightSide = line.slice(secMatch.index + secMatch[0].length);
+            const rightAmounts = parseAmountsInSegment(rightSide);
+            if (rightAmounts.length > 0) {
+              const picked = rightAmounts[rightAmounts.length - 1];
+              const isSub = /小計/.test(secMatch[0]);
+              tier2Totals.push({
+                val: picked.val,
+                score: (isSub ? 95 : 105) + (picked.hasCurrencyMark ? 20 : 0),
+                tag: isSub ? '小計' : '支払'
+              });
+            }
+          }
         }
-        if (hasCurrencyMark) score += 20;
-        if (isNeg) score -= 60;
-        if (idx > lines.length * 0.35) score += 8;
-        amountCandidates.push({ val, score, tag, line });
-      });
-
-      // Handle keyword on one line and amount on next line
-      if (isStrong && amounts.length === 0 && idx + 1 < lines.length) {
-        const nextAmounts = parseAmountsInLine(lines[idx + 1]);
-        nextAmounts.forEach(({ val, hasCurrencyMark }) => {
-          amountCandidates.push({
-            val,
-            score: 60 + (hasCurrencyMark ? 16 : 0),
-            tag: '合計',
-            line: lines[idx + 1]
-          });
-        });
       }
 
-      // Extract potential purchased item lines (text + right-side price)
-      if (!ITEM_EXCLUDE.test(compact) && amounts.length > 0 && idx >= 1) {
-        const priceObj = amounts[amounts.length - 1];
-        const leftPart = line
-          .slice(0, Math.max(0, priceObj.index))
-          .replace(/[¥\\*※軽8%10%\d,\-\.\/:]+$/g, '')
-          .replace(/^[\*※・\-\s\d]+/, '')
-          .trim();
-
-        const jpMatches = leftPart.match(/[一-龥ぁ-んァ-ヶーa-zA-Z]/g) || [];
-        if (leftPart.length >= 2 && leftPart.length <= 24 && jpMatches.length >= 2 && priceObj.val <= 100000) {
-          itemNames.push(leftPart);
-          itemPrices.push(priceObj.val);
+      // Extract clean Japanese product items (left name + right price)
+      if (!ITEM_EXCLUDE_RE.test(compact) && idx >= 1) {
+        const lineAmts = parseAmountsInSegment(line);
+        if (lineAmts.length > 0) {
+          const priceObj = lineAmts[lineAmts.length - 1];
+          // Must have currency mark OR be clearly on the right half of the line
+          const leftPart = line.slice(0, Math.max(0, priceObj.index));
+          const cleanedName = cleanProductName(leftPart);
+          if (cleanedName && priceObj.val >= 20 && priceObj.val <= 50000) {
+            itemEntries.push({ name: cleanedName, price: priceObj.val });
+          }
         }
       }
     });
 
-    // Cross-check bonus: if itemPrices sum matches a candidate closely (within tax or exact)
-    if (itemPrices.length >= 2) {
-      const itemSum = itemPrices.reduce((a, b) => a + b, 0);
-      amountCandidates.forEach((c) => {
-        if (c.val === itemSum || Math.abs(c.val - Math.round(itemSum * 1.08)) <= 3 || Math.abs(c.val - Math.round(itemSum * 1.1)) <= 3) {
-          c.score += 25;
+    // Cross-check with item sum if we detected >= 2 items
+    const itemSum = itemEntries.reduce((s, it) => s + it.price, 0);
+    const applyItemSumBonus = (list) => {
+      if (itemEntries.length < 2 || itemSum <= 0) return;
+      list.forEach((c) => {
+        if (
+          c.val === itemSum ||
+          Math.abs(c.val - Math.round(itemSum * 1.08)) <= 4 ||
+          Math.abs(c.val - Math.round(itemSum * 1.1)) <= 4
+        ) {
+          c.score += 35;
         }
       });
+    };
+    applyItemSumBonus(tier1Totals);
+    applyItemSumBonus(tier2Totals);
+
+    // Strictly prioritize Tier 1 ("合計" right-side numbers) -> then Tier 2 -> then item sum
+    // Never pollute the top selection with unrelated random numbers!
+    const combined = [...tier1Totals, ...tier2Totals];
+    if (combined.length === 0 && itemSum > 0) {
+      combined.push({ val: itemSum, score: 60, tag: '明細計' });
     }
 
-    // Deduplicate candidates keeping highest score per amount
     const bestByVal = new Map();
-    amountCandidates.forEach((c) => {
-      if (c.score < 0) return;
+    combined.forEach((c) => {
       const prev = bestByVal.get(c.val);
-      if (!prev || c.score > prev.score) {
-        bestByVal.set(c.val, c);
-      }
+      if (!prev || c.score > prev.score) bestByVal.set(c.val, c);
     });
 
     const ranked = Array.from(bestByVal.values()).sort((a, b) =>
@@ -257,14 +362,14 @@
     return {
       bestAmount: ranked[0]?.val || null,
       amountCandidates: ranked.slice(0, 4).map((c) => ({ val: c.val, tag: c.tag })),
-      itemNames: itemNames.slice(0, 4)
+      itemNames: itemEntries.map((it) => it.name).slice(0, 4)
     };
   }
 
-  function guessStoreAndCategory(normalizedText, itemNames, categories) {
+  function guessStoreAndCategory(fullText, itemNames, categories) {
     const availableIds = new Set(categories.map((c) => c.id));
     const fallbackCatId = availableIds.has('other') ? 'other' : categories[0]?.id || 'other';
-    const compactText = compactJapaneseSpaces(normalizedText);
+    const compactText = compactJapaneseSpaces(fullText);
 
     let storeName = '';
     let matchedCatId = null;
@@ -302,12 +407,15 @@
         .map((l) => l.trim())
         .filter((l) => l.length >= 2 && l.length <= 24);
 
-      const skipPattern = /^(領収|レシート|お買い上げ|毎度|いらっしゃい|ありがとう|tel|電話|〒|\d{2,4}[-\/\.]|登録番号|責任者|レジ|担当|ご来店)/i;
-      const topCandidate = lines.slice(0, 6).find((l) => !skipPattern.test(l) && !/^[\d\s¥,\\*.\-:]+$/.test(l));
+      const skipPattern = /^(領収|レシート|お買い上げ|お買上|毎度|いらっしゃい|ありがとう|tel|電話|〒|\d{2,4}[-\/\.]|登録番号|責任者|レジ|担当|ご来店)/i;
+      const topCandidate = lines.slice(0, 6).find((l) => {
+        if (skipPattern.test(l)) return false;
+        const jpCount = (l.match(/[\u3040-\u30FF\u4E00-\u9FFF]/g) || []).length;
+        return jpCount >= 2;
+      });
       storeName = topCandidate || '';
     }
 
-    // Build clean title candidates
     const titleCandidates = [];
     const itemSummary = itemNames.length > 0
       ? itemNames.slice(0, 2).join('・') + (itemNames.length > 2 ? ' 他' : '')
@@ -316,11 +424,11 @@
     if (storeName && itemSummary) {
       titleCandidates.push(`${storeName}（${itemSummary}）`);
     }
-    if (storeName) {
-      titleCandidates.push(storeName);
-    }
     if (itemSummary) {
       titleCandidates.push(itemSummary);
+    }
+    if (storeName) {
+      titleCandidates.push(storeName);
     }
     if (titleCandidates.length === 0) {
       titleCandidates.push('レシートのお買い物');
@@ -335,11 +443,12 @@
     };
   }
 
-  function parseJapaneseReceiptText(rawText, categories) {
-    const repaired = repairCommonOcrGlitches(rawText);
-    const date = extractDateFromText(repaired);
-    const { bestAmount, amountCandidates, itemNames } = extractAmountsAndItems(repaired);
-    const { title, titleCandidates, categoryId } = guessStoreAndCategory(repaired, itemNames, categories);
+  function parseJapaneseReceiptFromTesseract(data, categories) {
+    const reconstructedLines = reconstructLinesFromTesseractData(data);
+    const joinedText = repairCommonOcrGlitches(reconstructedLines.join('\n'));
+    const date = extractDateFromText(joinedText);
+    const { bestAmount, amountCandidates, itemNames } = extractAmountsAndItems(reconstructedLines);
+    const { title, titleCandidates, categoryId } = guessStoreAndCategory(joinedText, itemNames, categories);
 
     return {
       date,
@@ -348,11 +457,18 @@
       title,
       titleCandidates,
       categoryId,
-      rawText: compactJapaneseSpaces(repaired).trim(),
+      rawText: compactJapaneseSpaces(joinedText).trim(),
       engine: 'ocr'
     };
   }
 
+  function parseJapaneseReceiptText(rawText, categories) {
+    const lines = String(rawText || '').split(/\r?\n/).filter(Boolean);
+    return parseJapaneseReceiptFromTesseract({ text: rawText, words: [] }, categories);
+  }
+
+  // Gentle grayscale illumination normalization + auto-crop dark desk borders
+  // Preserves Japanese kana/kanji stroke gradations instead of harsh thresholding!
   function preprocessImageForOcr(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -361,7 +477,7 @@
         const img = new Image();
         img.onerror = () => reject(new Error('画像を開けませんでした'));
         img.onload = () => {
-          // 1) Prepare clean compressed JPEG for Gemini AI mode (max 1600px)
+          // 1) Clean JPEG for Gemini AI mode (max 1600px)
           const aiMax = 1600;
           let aiW = img.width;
           let aiH = img.height;
@@ -373,17 +489,49 @@
           const aiCanvas = document.createElement('canvas');
           aiCanvas.width = aiW;
           aiCanvas.height = aiH;
-          const aiCtx = aiCanvas.getContext('2d');
-          aiCtx.drawImage(img, 0, 0, aiW, aiH);
-          const aiJpegUrl = aiCanvas.toDataURL('image/jpeg', 0.86);
-          const aiBase64 = aiJpegUrl.split(',')[1];
+          aiCanvas.getContext('2d').drawImage(img, 0, 0, aiW, aiH);
+          const aiBase64 = aiCanvas.toDataURL('image/jpeg', 0.88).split(',')[1];
 
-          // 2) Prepare high-clarity normalized image for Tesseract OCR
-          // Target width ~1400-1800px so small thermal receipt text is crisp
-          let ocrW = img.width;
+          // 2) Auto-detect bright receipt region to crop dark desk margins (if significant)
+          const probeW = Math.min(320, img.width);
+          const probeH = Math.round((img.height / img.width) * probeW);
+          const probeCanvas = document.createElement('canvas');
+          probeCanvas.width = probeW;
+          probeCanvas.height = probeH;
+          const pCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+          pCtx.drawImage(img, 0, 0, probeW, probeH);
+          const pData = pCtx.getImageData(0, 0, probeW, probeH).data;
+
+          // Compute mean brightness per column to detect dark desk left/right margins
+          const colMean = new Float32Array(probeW);
+          for (let x = 0; x < probeW; x++) {
+            let sum = 0;
+            for (let y = 0; y < probeH; y++) {
+              const idx = (y * probeW + x) * 4;
+              sum += 0.299 * pData[idx] + 0.587 * pData[idx + 1] + 0.114 * pData[idx + 2];
+            }
+            colMean[x] = sum / probeH;
+          }
+          const centerStart = Math.floor(probeW * 0.35);
+          const centerEnd = Math.ceil(probeW * 0.65);
+          let centerAvg = 0;
+          for (let x = centerStart; x < centerEnd; x++) centerAvg += colMean[x];
+          centerAvg /= Math.max(1, centerEnd - centerStart);
+
+          let cropLeft = 0;
+          let cropRight = probeW - 1;
+          const darkThreshold = centerAvg * 0.72;
+          while (cropLeft < probeW * 0.28 && colMean[cropLeft] < darkThreshold) cropLeft++;
+          while (cropRight > probeW * 0.72 && colMean[cropRight] < darkThreshold) cropRight--;
+
+          const sx = Math.floor((cropLeft / probeW) * img.width);
+          const sw = Math.max(Math.floor(img.width * 0.4), Math.ceil(((cropRight - cropLeft + 1) / probeW) * img.width));
+
+          // 3) Scale cropped receipt to crisp resolution for Japanese LSTM OCR
+          let ocrW = sw;
           let ocrH = img.height;
           const maxSide = 1800;
-          const minTargetWidth = 1000;
+          const minTargetWidth = 1100;
           if (ocrW > maxSide || ocrH > maxSide) {
             const r = Math.min(maxSide / ocrW, maxSide / ocrH);
             ocrW = Math.round(ocrW * r);
@@ -398,17 +546,15 @@
           canvas.width = ocrW;
           canvas.height = ocrH;
           const ctx = canvas.getContext('2d', { willReadFrequently: true });
-          ctx.drawImage(img, 0, 0, ocrW, ocrH);
+          ctx.drawImage(img, sx, 0, sw, img.height, 0, 0, ocrW, ocrH);
 
-          // Estimate local background illumination via downscaled blur canvas
-          // This removes shadows, dim lighting, and uneven color temperature!
-          const bgW = Math.max(16, Math.round(ocrW / 28));
-          const bgH = Math.max(16, Math.round(ocrH / 28));
+          // Illumination normalization (removes shadows without destroying thin Japanese strokes)
+          const bgW = Math.max(14, Math.round(ocrW / 32));
+          const bgH = Math.max(14, Math.round(ocrH / 32));
           const smallCanvas = document.createElement('canvas');
           smallCanvas.width = bgW;
           smallCanvas.height = bgH;
-          const sCtx = smallCanvas.getContext('2d');
-          sCtx.drawImage(canvas, 0, 0, bgW, bgH);
+          smallCanvas.getContext('2d').drawImage(canvas, 0, 0, bgW, bgH);
 
           const bgCanvas = document.createElement('canvas');
           bgCanvas.width = ocrW;
@@ -423,21 +569,12 @@
           const d = srcData.data;
           const b = bgData.data;
 
-          // Illumination division + soft thresholding to keep paper pure white & ink crisp black
           for (let i = 0; i < d.length; i += 4) {
             const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-            const bgGray = Math.max(40, 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2]);
-            let norm = (gray / bgGray) * 245;
-
-            // Soft S-curve: clean up paper noise (>215 -> 255) and deepen ink (<185)
-            if (norm > 218) {
-              norm = 255;
-            } else if (norm < 120) {
-              norm = Math.max(0, norm * 0.65);
-            } else {
-              norm = Math.max(0, Math.min(255, (norm - 175) * 2.2 + 165));
-            }
-
+            const bgGray = Math.max(35, 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2]);
+            // Preserve grayscale anti-aliasing for fine Japanese strokes
+            let norm = (gray / bgGray) * 242;
+            norm = Math.max(0, Math.min(255, (norm - 195) * 1.65 + 205));
             d[i] = norm;
             d[i + 1] = norm;
             d[i + 2] = norm;
@@ -456,46 +593,114 @@
     });
   }
 
+  // ==================== Gemini AI Engine (Dynamic Model Discovery + Reliable Parsing) ====================
+  function extractJsonObject(text) {
+    const cleaned = String(text || '').replace(/```json|```/gi, '').trim();
+    const first = cleaned.indexOf('{');
+    const last = cleaned.lastIndexOf('}');
+    if (first >= 0 && last > first) {
+      return JSON.parse(cleaned.slice(first, last + 1));
+    }
+    return JSON.parse(cleaned);
+  }
+
+  function formatGeminiErrorReason(status, bodyText) {
+    const low = String(bodyText || '').toLowerCase();
+    if (status === 400 && (low.includes('api_key_invalid') || low.includes('api key not valid'))) {
+      return 'APIキーが正しくありません（コピー漏れがないか確認してください）';
+    }
+    if (status === 403) {
+      return 'APIキーの権限がありません（Google AI Studioで有効なキーか確認してください）';
+    }
+    if (status === 429) {
+      return '無料枠の回数上限に達しています（少し待ってから再試行してください）';
+    }
+    if (status === 404) {
+      return '利用可能なAIモデルが見つかりませんでした';
+    }
+    return `通信エラー (${status || 'network'})`;
+  }
+
+  async function discoverAvailableFlashModels(apiKey) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(formatGeminiErrorReason(res.status, body));
+    }
+    const json = await res.json();
+    const models = Array.isArray(json?.models) ? json.models : [];
+    const usable = models
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => String(m.name || '').replace(/^models\//, ''))
+      .filter((name) => /^gemini-/i.test(name) && !/embedding|tts|image-generation|veo|robotics|computer-use/i.test(name));
+
+    // Prefer flash models (newest version first), then pro models
+    const rank = (name) => {
+      let s = 0;
+      if (/flash/i.test(name)) s += 100;
+      if (/lite/i.test(name)) s -= 5;
+      if (/2\.5/.test(name)) s += 30;
+      else if (/3(\.|-|$)/.test(name)) s += 35;
+      else if (/2\.0/.test(name)) s += 20;
+      else if (/1\.5/.test(name)) s += 10;
+      if (/latest/.test(name)) s += 15;
+      if (/exp|preview/.test(name)) s -= 8;
+      return s;
+    };
+
+    usable.sort((a, b) => rank(b) - rank(a));
+    return usable;
+  }
+
   async function callGeminiModel(modelName, base64Data, mimeType, apiKey, categories) {
     const catListText = categories.map((c) => `${c.id}:${c.name}`).join(', ');
-    const prompt = `あなたは日本のレシートを読み取る家計簿アシスタントです。画像を見て、以下のJSONのみを返してください（マークダウンや説明文は一切不要）。
+    const prompt = `あなたは日本のレシートを正確に読み取る家計簿アシスタントです。
+画像から以下を読み取り、JSONオブジェクトのみを返してください（説明文やマークダウン不要）。
+注意：
+- amountは必ず「合計」「お買上合計」「税込合計」などの横に書かれた最終支払合計の整数にしてください（お預り・お釣り・ポイント・電話番号・バーコード番号は絶対に入れないでください）。
+- itemsSummaryはレシートに書かれた実際の購入商品名を日本語でわかりやすく2〜3個にまとめてください（例：おにぎり・カフェラテ・メロンパン）。
 {
   "date": "YYYY-MM-DD形式の購入日（読み取れなければnull）",
-  "amount": 実際に支払った合計金額の整数（お預りやお釣りではなく合計。読み取れなければnull）,
+  "amount": 合計金額の整数（読み取れなければnull）,
   "store": "お店の名前（例：セブン-イレブン、イオンなど。不明なら空文字）",
-  "itemsSummary": "主な購入商品を2〜3個で簡潔に（例：おにぎり・カフェラテ他。不明なら空文字）",
+  "itemsSummary": "主な購入商品名（例：おにぎり・カフェラテ他。不明なら空文字）",
   "categoryId": "次の中から最も適切なIDを1つ選択: [${catListText}]"
 }`;
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const payload = {
+      contents: [
+        {
+          parts: [
+            { text: prompt },
+            { inlineData: { mimeType, data: base64Data } }
+          ]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.1
+      }
+    };
+
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: mimeType, data: base64Data } }
-            ]
-          }
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.1
-        }
-      })
+      body: JSON.stringify(payload)
     });
 
     if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`Gemini ${modelName} (${res.status}): ${errText.slice(0, 120)}`);
+      const errBody = await res.text().catch(() => '');
+      const err = new Error(formatGeminiErrorReason(res.status, errBody));
+      err.status = res.status;
+      throw err;
     }
 
     const json = await res.json();
-    const text = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const cleaned = text.replace(/```json|```/g, '').trim();
-    const parsed = JSON.parse(cleaned);
+    const text = json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n') || '';
+    const parsed = extractJsonObject(text);
+
     const validCat = categories.some((c) => c.id === parsed.categoryId)
       ? parsed.categoryId
       : (categories.find((c) => c.id === 'other')?.id || categories[0]?.id);
@@ -504,8 +709,8 @@
     const itemsSummary = String(parsed.itemsSummary || '').trim();
     const titleCandidates = [];
     if (store && itemsSummary) titleCandidates.push(`${store}（${itemsSummary}）`);
-    if (store) titleCandidates.push(store);
     if (itemsSummary) titleCandidates.push(itemsSummary);
+    if (store) titleCandidates.push(store);
     if (titleCandidates.length === 0) titleCandidates.push('レシートのお買い物');
 
     const amount = Number(parsed.amount) > 0 ? Math.round(Number(parsed.amount)) : null;
@@ -517,26 +722,77 @@
       title: titleCandidates[0].slice(0, 42),
       titleCandidates: Array.from(new Set(titleCandidates)).slice(0, 3).map((t) => t.slice(0, 42)),
       categoryId: validCat,
-      rawText: [store && `店名: ${store}`, itemsSummary && `内容: ${itemsSummary}`].filter(Boolean).join('\n'),
-      engine: 'gemini'
+      rawText: [
+        `使用AIモデル: ${modelName}`,
+        store && `お店: ${store}`,
+        itemsSummary && `商品: ${itemsSummary}`
+      ].filter(Boolean).join('\n'),
+      engine: 'gemini',
+      modelUsed: modelName
     };
   }
 
   async function analyzeWithGemini(base64Data, mimeType, apiKey, categories) {
-    const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite'];
+    const cleanKey = apiKey.trim();
+    const defaultCandidates = [
+      ...(cachedGeminiModel ? [cachedGeminiModel] : []),
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-2.0-flash',
+      'gemini-flash-latest'
+    ];
+    const tried = new Set();
     let lastError = null;
-    for (const model of models) {
-      try {
-        return await callGeminiModel(model, base64Data, mimeType, apiKey, categories);
-      } catch (err) {
-        lastError = err;
-        console.warn(`Gemini model ${model} failed:`, err);
+
+    const tryList = async (modelList) => {
+      for (const model of modelList) {
+        if (!model || tried.has(model)) continue;
+        tried.add(model);
+        try {
+          const result = await callGeminiModel(model, base64Data, mimeType, cleanKey, categories);
+          cachedGeminiModel = model;
+          return result;
+        } catch (err) {
+          lastError = err;
+          console.warn(`Gemini model ${model} failed:`, err);
+          // Invalid API key or permission error won't be fixed by trying other models
+          if (err.status === 400 || err.status === 401 || err.status === 403) {
+            throw err;
+          }
+        }
       }
-    }
+      return null;
+    };
+
+    const firstPass = await tryList(defaultCandidates);
+    if (firstPass) return firstPass;
+
+    // Dynamically discover models available to this API key
+    const discovered = await discoverAvailableFlashModels(cleanKey);
+    const secondPass = await tryList(discovered.slice(0, 4));
+    if (secondPass) return secondPass;
+
     throw lastError || new Error('Gemini APIへの接続に失敗しました');
   }
 
-  async function getOcrWorker(onProgress) {
+  async function testGeminiApiKey(apiKey) {
+    const cleanKey = String(apiKey || '').trim();
+    if (!cleanKey) {
+      return { ok: false, message: 'APIキーが空です' };
+    }
+    try {
+      const models = await discoverAvailableFlashModels(cleanKey);
+      if (models.length === 0) {
+        return { ok: false, message: '利用可能なGeminiモデルが見つかりませんでした' };
+      }
+      cachedGeminiModel = models[0];
+      return { ok: true, model: models[0], message: `接続OK！（使用モデル: ${models[0]}）` };
+    } catch (err) {
+      return { ok: false, message: err.message || '接続に失敗しました' };
+    }
+  }
+
+  async function getOcrWorker() {
     if (!cachedWorkerPromise) {
       cachedWorkerPromise = (async () => {
         const worker = await window.Tesseract.createWorker('jpn+eng', 1, {
@@ -564,18 +820,21 @@
       if (typeof onProgress === 'function') onProgress(label, pct);
     };
 
-    report('🐷 レシートの影や明るさを補正中...', 14);
+    report('🐷 レシート画像を整えています...', 14);
     const { processedDataUrl, aiBase64, aiMimeType } = await preprocessImageForOcr(file);
 
-    // Try Gemini AI mode if API key is configured
-    if (apiKey && apiKey.trim().length > 10) {
+    let aiFallbackReason = '';
+    const trimmedKey = String(apiKey || '').trim();
+
+    if (trimmedKey.length > 0) {
       try {
-        report('✨ AIがレシートを読み取り中...', 55);
-        const aiResult = await analyzeWithGemini(aiBase64, aiMimeType, apiKey.trim(), categories);
+        report('✨ Gemini AIがレシートを読み取り中...', 55);
+        const aiResult = await analyzeWithGemini(aiBase64, aiMimeType, trimmedKey, categories);
         report('🎉 AI読み取り完了！', 100);
         return aiResult;
       } catch (err) {
         console.warn('Gemini receipt fallback to OCR:', err);
+        aiFallbackReason = err.message || 'AI接続エラー';
         report('🔄 AI接続に失敗したため標準OCRで読み取り中...', 25);
       }
     }
@@ -588,15 +847,18 @@
       if (m.status === 'loading tesseract core' || m.status === 'loading language traineddata' || m.status === 'initializing api') {
         report('📖 日本語辞書を準備中（初回のみ少し待ちます）...', Math.max(22, Math.round((m.progress || 0) * 52)));
       } else if (m.status === 'recognizing text') {
-        report('🔍 レシートの文字を解析中...', Math.max(55, Math.round(55 + (m.progress || 0) * 40)));
+        report('🔍 レシートの合計と商品名を解析中...', Math.max(55, Math.round(55 + (m.progress || 0) * 40)));
       }
     };
 
     try {
-      const worker = await getOcrWorker(onProgress);
+      const worker = await getOcrWorker();
       const result = await worker.recognize(processedDataUrl);
-      report('🪙 金額・日付・内容を整理中...', 97);
-      const parsed = parseJapaneseReceiptText(result?.data?.text || '', categories);
+      report('🪙 合計の横の金額と商品名を整理中...', 97);
+      const parsed = parseJapaneseReceiptFromTesseract(result?.data || {}, categories);
+      if (aiFallbackReason) {
+        parsed.aiFallbackReason = aiFallbackReason;
+      }
       report('🎉 読み取り完了！', 100);
       return parsed;
     } finally {
@@ -606,6 +868,7 @@
 
   window.Chokinbako.Receipt = {
     analyzeReceiptImage,
-    parseJapaneseReceiptText
+    parseJapaneseReceiptText,
+    testGeminiApiKey
   };
 })();
